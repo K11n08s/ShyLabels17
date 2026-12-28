@@ -1,44 +1,49 @@
 name: Build Shy Labels 17
-
+ 
 on:
   push:
   workflow_dispatch:
-
+ 
 permissions:
   contents: read
-
+ 
 jobs:
   build:
     # macOS is required: only Apple's linker produces the arm64e ABI that iOS 14+ needs.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
-
+ 
       - name: Install build tools
         run: brew install ldid make dpkg
-
+ 
       - name: Install Theos and the iOS 16.5 SDK
         run: |
           git clone --depth 1 --recurse-submodules --shallow-submodules https://github.com/theos/theos "$HOME/theos"
           git clone --depth 1 --filter=blob:none --sparse https://github.com/theos/sdks "$HOME/sdks"
           git -C "$HOME/sdks" sparse-checkout set iPhoneOS16.5.sdk
           cp -R "$HOME/sdks/iPhoneOS16.5.sdk" "$HOME/theos/sdks/"
-
+ 
       - name: Build package
         run: |
           export THEOS="$HOME/theos"
           export PATH="$(brew --prefix make)/libexec/gnubin:$PATH"
           make clean package
-
+ 
       - name: Check that arm64e uses the new ABI
         run: |
           for f in .theos/obj/ShyLabels17.dylib .theos/obj/ShyLabels17.bundle/ShyLabels17; do
             otool -hv -arch arm64e "$f"
-            otool -hv -arch arm64e "$f" | grep -q PAC00
+            # cpusubtype bytes: 02 = arm64e, 80 = versioned (iOS 14+) ABI
+            lipo "$f" -thin arm64e -output /tmp/slice
+            subtype="$(od -An -tx1 -j8 -N4 /tmp/slice | tr -d ' \n')"
+            echo "$f: $subtype"
+            test "$subtype" = "02000080"
           done
-
+ 
       - uses: actions/upload-artifact@v4
         with:
           name: ShyLabels17-deb
           path: packages/*.deb
           if-no-files-found: error
+ 
