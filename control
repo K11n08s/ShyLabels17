@@ -1,0 +1,11 @@
+Package: com.noisyflake.shylabels17
+Name: Shy Labels 17
+Version: 1.2.0
+Architecture: iphoneos-arm64
+Depends: firmware (>= 17.0), mobilesubstrate, preferenceloader
+Conflicts: com.noisyflake.shylabels
+Replaces: com.noisyflake.shylabels
+Description: Hide app labels when not scrolling. Unofficial iOS 17 rootless port of Shy Labels by NoisyFlake.
+Maintainer: Shy Labels 17 (unofficial port)
+Author: NoisyFlake
+Section: Tweaks
