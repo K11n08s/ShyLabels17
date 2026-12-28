@@ -1,81 +1,123 @@
-// Shy Labels 17 - iOS 17 rootless port of ShyLabels by NoisyFlake (MIT)
+// ShyLabels17
+// Copyright (c) 2026 K11n08s. Released under the MIT License.
 #import <UIKit/UIKit.h>
 
-#define PREFS_DOMAIN CFSTR("com.noisyflake.shylabels17")
-#define PREFS_CHANGED CFSTR("com.noisyflake.shylabels17/prefsupdated")
+#define PREFS_DOMAIN CFSTR("com.k11n08s.shylabels17")
+#define PREFS_CHANGED CFSTR("com.k11n08s.shylabels17/changed")
 
-@interface SBIcon : NSObject
-@property (nonatomic, readonly) long long badgeValue;
-@end
+static const NSTimeInterval kFadeDuration = 0.6;
+static const double kDefaultDelay = 1.0;
 
 @interface SBIconView : UIView
-@property (nonatomic, retain) SBIcon *icon;
+- (UIView *)labelView;
 - (double)effectiveIconLabelAlpha;
 - (void)_applyIconLabelAlpha:(double)alpha;
 @end
 
 static BOOL enabled = YES;
-static double delay = 1.0;
+static double hideDelay = kDefaultDelay;
 static BOOL labelsVisible = NO;
-static BOOL usingGoodges = NO;
-static BOOL refreshing = NO;
-static uintptr_t hideGeneration = 0;
+static BOOL fadingOut = NO;
+static BOOL applying = NO;
+// Bumped whenever a pending hide or running fade becomes outdated.
+static NSUInteger generation = 0;
 static Class folderViewClass;
 static Class rootFolderViewClass;
-// Every known icon view -> whether its label was last drawn hidden.
-static NSMapTable *hiddenState;
+// Icon views seen so far -> whether their label is currently hidden by us.
+static NSMapTable *hiddenByUs;
 
-// Only icons on the home screen pages: not the App Library, Spotlight or open folders.
-static BOOL isHomeScreenIcon(UIView *view) {
+#pragma mark - Icons
+
+// The nearest folder view decides: only the root folder is the Home Screen itself.
+// This leaves open folders, the App Library and Spotlight alone.
+static BOOL isOnHomeScreen(UIView *view) {
 	for (UIView *v = view.superview; v; v = v.superview) {
 		if ([v isKindOfClass:folderViewClass]) return [v isKindOfClass:rootFolderViewClass];
 	}
 	return NO;
 }
 
-static BOOL shouldHideLabel(SBIconView *view) {
-	if (!enabled || labelsVisible) return NO;
-	if (usingGoodges && view.icon.badgeValue > 0) return NO;
-	return isHomeScreenIcon(view);
+static BOOL shouldHide(SBIconView *view) {
+	return enabled && !labelsVisible && isOnHomeScreen(view);
 }
 
-static BOOL isLabelHidden(SBIconView *view) {
-	return [[hiddenState objectForKey:view] boolValue];
+static BOOL isHidden(SBIconView *view) {
+	return [[hiddenByUs objectForKey:view] boolValue];
 }
 
-// Sends the system's own value through the hook below, so SpringBoard's state is never overwritten.
-static void refreshIconView(SBIconView *view) {
-	if (refreshing) return;
-	refreshing = YES;
-	[view _applyIconLabelAlpha:[view effectiveIconLabelAlpha]];
-	refreshing = NO;
+static NSArray *homeScreenIcons(void) {
+	NSMutableArray *icons = [NSMutableArray array];
+	for (SBIconView *view in [[hiddenByUs keyEnumerator] allObjects]) {
+		if (isOnHomeScreen(view) || isHidden(view)) [icons addObject:view];
+	}
+	return icons;
 }
 
-static void refreshAllLabels(void) {
-	[UIView animateWithDuration:0.5 delay:0
-		options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+// Passes SpringBoard's own alpha through the hook below, which replaces it when needed.
+static void applyAlpha(SBIconView *view) {
+	if (applying) return;
+	applying = YES;
+	[UIView performWithoutAnimation:^{
+		[view _applyIconLabelAlpha:[view effectiveIconLabelAlpha]];
+	}];
+	applying = NO;
+}
+
+#pragma mark - Fading
+
+static void fadeLabelsIn(void) {
+	generation++;
+	labelsVisible = YES;
+	fadingOut = NO;
+	NSArray *icons = homeScreenIcons();
+	for (SBIconView *view in icons) {
+		// Continue from what is on screen, so interrupting a fade does not jump.
+		CALayer *current = view.labelView.layer.presentationLayer;
+		CGFloat start = current ? current.opacity : 0.0;
+		applyAlpha(view);
+		[UIView performWithoutAnimation:^{ view.labelView.alpha = start; }];
+	}
+	[UIView animateWithDuration:kFadeDuration delay:0
+		options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
 		animations:^{
-			for (SBIconView *view in [[hiddenState keyEnumerator] allObjects]) {
-				if (isLabelHidden(view) != shouldHideLabel(view)) refreshIconView(view);
-			}
+			for (SBIconView *view in icons) view.labelView.alpha = [view effectiveIconLabelAlpha];
 		} completion:nil];
 }
 
-static void showLabels(void) {
-	hideGeneration++; // cancels a pending hide
-	if (!enabled || labelsVisible) return;
-	labelsVisible = YES;
-	refreshAllLabels();
+static void fadeLabelsOut(void) {
+	if (!enabled) return;
+	NSUInteger current = ++generation;
+	labelsVisible = NO;
+	fadingOut = YES;
+	NSArray *icons = homeScreenIcons();
+	[UIView animateWithDuration:kFadeDuration delay:0
+		options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
+		animations:^{
+			for (SBIconView *view in icons) view.labelView.alpha = 0.0;
+		} completion:^(BOOL finished) {
+			if (current != generation) return;
+			// Only now tell SpringBoard: doing it earlier removes the label at once.
+			fadingOut = NO;
+			for (SBIconView *view in homeScreenIcons()) applyAlpha(view);
+		}];
 }
 
-static void scheduleHide(void) {
-	uintptr_t generation = ++hideGeneration;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		if (generation != hideGeneration || !labelsVisible) return;
-		labelsVisible = NO;
-		refreshAllLabels();
+static void scheduleFadeOut(void) {
+	NSUInteger current = ++generation;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hideDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+		if (current == generation) fadeLabelsOut();
 	});
 }
+
+static void showLabels(void) {
+	if (!enabled) return;
+	if (labelsVisible) generation++; // already visible, just cancel the pending hide
+	else fadeLabelsIn();
+}
+
+#pragma mark - Hooks
+
+%group HomeScreen
 
 %hook SBRootFolderView
 - (void)scrollViewWillBeginDragging:(id)scrollView {
@@ -85,7 +127,7 @@ static void scheduleHide(void) {
 
 - (void)scrollViewDidEndDragging:(id)scrollView willDecelerate:(BOOL)decelerate {
 	%orig;
-	scheduleHide();
+	if (enabled) scheduleFadeOut();
 }
 
 - (void)pageControlDidBeginScrubbing:(id)pageControl {
@@ -95,71 +137,130 @@ static void scheduleHide(void) {
 
 - (void)pageControlDidEndScrubbing:(id)pageControl {
 	%orig;
-	scheduleHide();
+	if (enabled) scheduleFadeOut();
 }
 %end
 
 %hook SBIconView
 - (void)_applyIconLabelAlpha:(double)alpha {
-	BOOL hide = shouldHideLabel(self);
-	[hiddenState setObject:@(hide) forKey:self];
-	%orig(hide ? 0.0 : alpha);
+	BOOL hide = shouldHide(self);
+	// Leave the label to the running fade; it calls this again when it is done.
+	if (hide && fadingOut) return;
+	BOOL wasHidden = isHidden(self);
+	[hiddenByUs setObject:@(hide) forKey:self];
+	double target = hide ? 0.0 : alpha;
+	%orig(target);
+	if (hide || wasHidden) self.labelView.alpha = target;
 }
 
-// The label view was rebuilt (new name, wallpaper change...), so hide it again if needed.
+// Called when the label is rebuilt, e.g. after a rename or wallpaper change.
 - (void)_updateLabel {
 	%orig;
-	if (isLabelHidden(self)) refreshIconView(self);
+	if (!fadingOut && isHidden(self)) applyAlpha(self);
 }
 
-// Catches icons that were just created, reused, moved or got a new badge.
+// Catches icons that were just created, reused or moved.
 - (void)layoutSubviews {
 	%orig;
-	if (![hiddenState objectForKey:self]) [hiddenState setObject:@NO forKey:self];
-	if (isLabelHidden(self) != shouldHideLabel(self)) refreshIconView(self);
-}
-
-- (void)prepareForReuse {
-	%orig;
-	[hiddenState setObject:@NO forKey:self];
+	if (![hiddenByUs objectForKey:self]) [hiddenByUs setObject:@NO forKey:self];
+	if (fadingOut) return;
+	BOOL hide = shouldHide(self);
+	if (hide != isHidden(self) || (hide && self.labelView.alpha > 0.01)) applyAlpha(self);
 }
 %end
 
-static void loadPrefs(void) {
-	CFPreferencesAppSynchronize(PREFS_DOMAIN);
-	id enabledValue = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("enabled"), PREFS_DOMAIN));
-	id delayValue = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("delay"), PREFS_DOMAIN));
-	enabled = [enabledValue isKindOfClass:[NSNumber class]] ? [enabledValue boolValue] : YES;
-	delay = [delayValue isKindOfClass:[NSNumber class]] ? [delayValue doubleValue] : 1.0;
-	if (!(delay >= 0.0 && delay <= 10.0)) delay = 1.0;
+%end
+
+// Icons fly in with their labels after unlocking; hide the labels again without a touch.
+%group UnlockAnimation
+
+%hook SBCoverSheetIconFlyInAnimator
+- (void)_prepareAnimation {
+	if (enabled) {
+		generation++;
+		fadingOut = NO;
+		labelsVisible = YES;
+		for (SBIconView *view in homeScreenIcons()) applyAlpha(view);
+	}
+	%orig;
 }
 
-static void prefsChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef info) {
+- (void)_cleanupAnimation {
+	%orig;
+	if (enabled) {
+		labelsVisible = YES;
+		scheduleFadeOut();
+	}
+}
+%end
+
+%end
+
+// Fallback for unlocks without that animation, e.g. with Reduce Motion.
+%group LockScreen
+
+%hook SBLockScreenManager
+- (void)lockScreenViewControllerDidDismiss {
+	%orig;
+	showLabels();
+	if (enabled) scheduleFadeOut();
+}
+%end
+
+%end
+
+#pragma mark - Preferences
+
+static void loadPreferences(void) {
+	CFPreferencesAppSynchronize(PREFS_DOMAIN);
+	id enabledValue = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("enabled"), PREFS_DOMAIN));
+	id delayValue = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR("hideDelay"), PREFS_DOMAIN));
+	enabled = [enabledValue isKindOfClass:[NSNumber class]] ? [enabledValue boolValue] : YES;
+	hideDelay = [delayValue isKindOfClass:[NSNumber class]] ? [delayValue doubleValue] : kDefaultDelay;
+	if (!(hideDelay >= 0.0 && hideDelay <= 10.0)) hideDelay = kDefaultDelay;
+}
+
+static void preferencesChanged(CFNotificationCenterRef center, void *observer, CFStringRef name, const void *object, CFDictionaryRef info) {
 	dispatch_async(dispatch_get_main_queue(), ^{
-		loadPrefs();
-		refreshAllLabels();
+		BOOL wasEnabled = enabled;
+		loadPreferences();
+		if (wasEnabled && !enabled) fadeLabelsIn();
+		else if (!wasEnabled && enabled) scheduleFadeOut();
 	});
+}
+
+static BOOL responds(Class cls, SEL selector) {
+	return cls && [cls instancesRespondToSelector:selector];
 }
 
 %ctor {
 	@autoreleasepool {
+		Class iconViewClass = objc_getClass("SBIconView");
 		folderViewClass = objc_getClass("SBFolderView");
 		rootFolderViewClass = objc_getClass("SBRootFolderView");
-		Class iconViewClass = objc_getClass("SBIconView");
-		// Stay inactive instead of crashing SpringBoard if Apple renamed something.
+		// Do nothing rather than crash SpringBoard if a private method is missing.
 		if (!folderViewClass || !rootFolderViewClass
-			|| ![iconViewClass instancesRespondToSelector:@selector(_applyIconLabelAlpha:)]
-			|| ![iconViewClass instancesRespondToSelector:@selector(effectiveIconLabelAlpha)]
-			|| ![iconViewClass instancesRespondToSelector:@selector(_updateLabel)]) {
+			|| !responds(iconViewClass, @selector(labelView))
+			|| !responds(iconViewClass, @selector(effectiveIconLabelAlpha))
+			|| !responds(iconViewClass, @selector(_applyIconLabelAlpha:))
+			|| !responds(iconViewClass, @selector(_updateLabel))) {
 			NSLog(@"[ShyLabels17] Unsupported iOS version, not loading");
 			return;
 		}
-		hiddenState = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
+
+		hiddenByUs = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsWeakMemory | NSPointerFunctionsObjectPointerPersonality
 			valueOptions:NSPointerFunctionsStrongMemory];
-		usingGoodges = [[NSFileManager defaultManager] fileExistsAtPath:@"/var/jb/Library/MobileSubstrate/DynamicLibraries/Goodges.dylib"];
-		loadPrefs();
-		CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, prefsChanged,
+		loadPreferences();
+		CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL, preferencesChanged,
 			PREFS_CHANGED, NULL, CFNotificationSuspensionBehaviorDeliverImmediately);
-		%init;
+
+		%init(HomeScreen);
+		Class flyInClass = objc_getClass("SBCoverSheetIconFlyInAnimator");
+		if (responds(flyInClass, @selector(_prepareAnimation)) && responds(flyInClass, @selector(_cleanupAnimation))) {
+			%init(UnlockAnimation);
+		}
+		if (responds(objc_getClass("SBLockScreenManager"), @selector(lockScreenViewControllerDidDismiss))) {
+			%init(LockScreen);
+		}
 	}
 }

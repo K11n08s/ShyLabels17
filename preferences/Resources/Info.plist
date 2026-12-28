@@ -5,17 +5,15 @@
 	<key>CFBundleExecutable</key>
 	<string>ShyLabels17</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.noisyflake.shylabels17.prefs</string>
+	<string>com.k11n08s.shylabels17.preferences</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
 	<string>ShyLabels17</string>
 	<key>CFBundlePackageType</key>
 	<string>BNDL</string>
-	<key>CFBundleShortVersionString</key>
-	<string>1.2.0</string>
 	<key>CFBundleVersion</key>
-	<string>1.2.0</string>
+	<string>1.0</string>
 	<key>NSPrincipalClass</key>
 	<string>SL17RootListController</string>
 </dict>

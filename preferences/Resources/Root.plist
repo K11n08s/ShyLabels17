@@ -7,44 +7,42 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>footerCellClass</key>
-			<string>SL17LogoCell</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Hides app labels on the Home Screen and shows them while you swipe between pages.</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.noisyflake.shylabels17/prefsupdated</string>
+			<string>com.k11n08s.shylabels17/changed</string>
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
 			<true/>
 			<key>defaults</key>
-			<string>com.noisyflake.shylabels17</string>
+			<string>com.k11n08s.shylabels17</string>
 			<key>key</key>
 			<string>enabled</string>
 			<key>label</key>
-			<string>Enable</string>
+			<string>Enabled</string>
 		</dict>
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Seconds to wait after swiping or unlocking before the labels fade out.</string>
 			<key>label</key>
-			<string>Hide delay (in seconds)</string>
+			<string>Hide After</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
-			<string>com.noisyflake.shylabels17/prefsupdated</string>
+			<string>com.k11n08s.shylabels17/changed</string>
 			<key>cell</key>
 			<string>PSSliderCell</string>
 			<key>default</key>
 			<real>1.0</real>
 			<key>defaults</key>
-			<string>com.noisyflake.shylabels17</string>
+			<string>com.k11n08s.shylabels17</string>
 			<key>key</key>
-			<string>delay</string>
+			<string>hideDelay</string>
 			<key>max</key>
 			<real>10.0</real>
 			<key>min</key>
@@ -55,28 +53,13 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>Buy the original developer a coffee</string>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>paypal</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>label</key>
-			<string>Donate via PayPal</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
 			<key>footerAlignment</key>
 			<integer>1</integer>
 			<key>footerText</key>
-			<string>Original tweak developed with ♥ by NoisyFlake.
-Unofficial iOS 17 rootless port.</string>
+			<string>Made by K11n08s</string>
 		</dict>
 	</array>
 	<key>title</key>
-	<string>Shy Labels 17</string>
+	<string>ShyLabels17</string>
 </dict>
 </plist>

@@ -1,11 +1,9 @@
-Package: com.noisyflake.shylabels17
-Name: Shy Labels 17
-Version: 1.2.0
+Package: com.k11n08s.shylabels17
+Name: ShyLabels17
+Version: 1.0.0
 Architecture: iphoneos-arm64
-Depends: firmware (>= 17.0), mobilesubstrate, preferenceloader
-Conflicts: com.noisyflake.shylabels
-Replaces: com.noisyflake.shylabels
-Description: Hide app labels when not scrolling. Unofficial iOS 17 rootless port of Shy Labels by NoisyFlake.
-Maintainer: Shy Labels 17 (unofficial port)
-Author: NoisyFlake
+Description: Fades out Home Screen app labels until you swipe (iOS 17, rootless).
+Maintainer: K11n08s
+Author: K11n08s
 Section: Tweaks
+Depends: firmware (>= 17.0), firmware (<< 18.0), mobilesubstrate, preferenceloader

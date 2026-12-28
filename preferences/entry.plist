@@ -15,9 +15,7 @@
 		<key>isController</key>
 		<true/>
 		<key>label</key>
-		<string>Shy Labels 17</string>
-		<key>packageID</key>
-		<string>com.noisyflake.shylabels17</string>
+		<string>ShyLabels17</string>
 	</dict>
 </dict>
 </plist>

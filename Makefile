@@ -9,7 +9,7 @@ include $(THEOS)/makefiles/common.mk
 TWEAK_NAME = ShyLabels17
 ShyLabels17_FILES = Tweak.x
 ShyLabels17_CFLAGS = -fobjc-arc
-ShyLabels17_FRAMEWORKS = UIKit
+ShyLabels17_FRAMEWORKS = UIKit QuartzCore
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
