@@ -1,6 +1,6 @@
 Package: com.k11n08s.shylabels17
 Name: ShyLabels17
-Version: 1.0.0
+Version: 1.0.1
 Architecture: iphoneos-arm64
 Description: Fades out Home Screen app labels until you swipe (iOS 17, rootless).
 Maintainer: K11n08s
