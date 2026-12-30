@@ -7,6 +7,7 @@
 
 static const NSTimeInterval kFadeDuration = 0.6;
 static const double kDefaultDelay = 1.0;
+static NSString *const kFadeKey = @"ShyLabels17Fade";
 
 @interface SBIconView : UIView
 - (UIView *)labelView;
@@ -19,8 +20,10 @@ static double hideDelay = kDefaultDelay;
 static BOOL labelsVisible = NO;
 static BOOL fadingOut = NO;
 static BOOL applying = NO;
-// Bumped whenever a pending hide or running fade becomes outdated.
-static NSUInteger generation = 0;
+static CFTimeInterval fadeInBegan = 0.0;
+static NSUInteger timerGeneration = 0; // bumped to cancel a pending hide
+static NSUInteger fadeGeneration = 0;  // bumped to cancel a running fade-out
+static NSArray *fadingLayers;
 static Class folderViewClass;
 static Class rootFolderViewClass;
 // Icon views seen so far -> whether their label is currently hidden by us.
@@ -65,53 +68,89 @@ static void applyAlpha(SBIconView *view) {
 
 #pragma mark - Fading
 
-static void fadeLabelsIn(void) {
-	generation++;
-	labelsVisible = YES;
-	fadingOut = NO;
-	NSArray *icons = homeScreenIcons();
-	for (SBIconView *view in icons) {
-		// Continue from what is on screen, so interrupting a fade does not jump.
-		CALayer *current = view.labelView.layer.presentationLayer;
-		CGFloat start = current ? current.opacity : 0.0;
-		applyAlpha(view);
-		[UIView performWithoutAnimation:^{ view.labelView.alpha = start; }];
+// The label (SBUILegibilityView) overrides setAlpha: and hides its text as soon as the
+// alpha becomes 0, which cuts a UIView animation short. Animate the layer instead.
+static void animateOpacity(CALayer *layer, float from, float to, CFTimeInterval beganAt, BOOL holdAtEnd) {
+	if (!layer) return;
+	CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+	fade.fromValue = @(from);
+	fade.toValue = @(to);
+	fade.duration = kFadeDuration;
+	fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+	if (beganAt > 0.0) fade.beginTime = [layer convertTime:beganAt fromLayer:nil];
+	if (holdAtEnd) {
+		// Stay invisible until the label is really hidden in the completion below.
+		fade.fillMode = kCAFillModeForwards;
+		fade.removedOnCompletion = NO;
 	}
-	[UIView animateWithDuration:kFadeDuration delay:0
-		options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
-		animations:^{
-			for (SBIconView *view in icons) view.labelView.alpha = [view effectiveIconLabelAlpha];
-		} completion:nil];
+	[layer addAnimation:fade forKey:kFadeKey];
+}
+
+static float opacityOnScreen(SBIconView *view) {
+	if (isHidden(view)) return 0.0f;
+	CALayer *layer = view.labelView.layer;
+	return layer.presentationLayer ? layer.presentationLayer.opacity : layer.opacity;
+}
+
+// Ends a running fade-out without waiting for it.
+static void stopFadeOut(void) {
+	fadeGeneration++;
+	fadingOut = NO;
+	for (CALayer *layer in fadingLayers) [layer removeAnimationForKey:kFadeKey];
+	fadingLayers = nil;
+}
+
+static void fadeLabelsIn(void) {
+	timerGeneration++;
+	NSArray *icons = homeScreenIcons();
+	// Continue from what is on screen, so interrupting a fade does not jump.
+	NSMutableArray *starts = [NSMutableArray array];
+	for (SBIconView *view in icons) [starts addObject:@(opacityOnScreen(view))];
+	stopFadeOut();
+	labelsVisible = YES;
+	fadeInBegan = CACurrentMediaTime();
+	[icons enumerateObjectsUsingBlock:^(SBIconView *view, NSUInteger index, BOOL *stop) {
+		applyAlpha(view);
+		CALayer *layer = view.labelView.layer;
+		animateOpacity(layer, [starts[index] floatValue], layer.opacity, 0.0, NO);
+	}];
 }
 
 static void fadeLabelsOut(void) {
-	if (!enabled) return;
-	NSUInteger current = ++generation;
+	if (!enabled || !labelsVisible) return;
+	timerGeneration++;
+	NSUInteger current = ++fadeGeneration;
 	labelsVisible = NO;
 	fadingOut = YES;
-	NSArray *icons = homeScreenIcons();
-	[UIView animateWithDuration:kFadeDuration delay:0
-		options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut
-		animations:^{
-			for (SBIconView *view in icons) view.labelView.alpha = 0.0;
-		} completion:^(BOOL finished) {
-			if (current != generation) return;
-			// Only now tell SpringBoard: doing it earlier removes the label at once.
-			fadingOut = NO;
-			for (SBIconView *view in homeScreenIcons()) applyAlpha(view);
-		}];
+	NSMutableArray *layers = [NSMutableArray array];
+	[CATransaction begin];
+	[CATransaction setCompletionBlock:^{
+		if (current != fadeGeneration) return;
+		fadingOut = NO;
+		// Hide the labels for real first, then drop the animation that kept them invisible.
+		for (SBIconView *view in homeScreenIcons()) applyAlpha(view);
+		stopFadeOut();
+	}];
+	for (SBIconView *view in homeScreenIcons()) {
+		CALayer *layer = view.labelView.layer;
+		if (!layer || isHidden(view)) continue;
+		animateOpacity(layer, opacityOnScreen(view), 0.0f, 0.0, YES);
+		[layers addObject:layer];
+	}
+	[CATransaction commit];
+	fadingLayers = layers;
 }
 
 static void scheduleFadeOut(void) {
-	NSUInteger current = ++generation;
+	NSUInteger current = ++timerGeneration;
 	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hideDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-		if (current == generation) fadeLabelsOut();
+		if (current == timerGeneration) fadeLabelsOut();
 	});
 }
 
 static void showLabels(void) {
 	if (!enabled) return;
-	if (labelsVisible) generation++; // already visible, just cancel the pending hide
+	if (labelsVisible) timerGeneration++; // already visible, just cancel the pending hide
 	else fadeLabelsIn();
 }
 
@@ -162,7 +201,14 @@ static void showLabels(void) {
 // Catches icons that were just created, reused or moved.
 - (void)layoutSubviews {
 	%orig;
-	if (![hiddenByUs objectForKey:self]) [hiddenByUs setObject:@NO forKey:self];
+	if (![hiddenByUs objectForKey:self]) {
+		[hiddenByUs setObject:@NO forKey:self];
+		// The next page is often created mid-swipe: let it join the running fade-in.
+		if (labelsVisible && CACurrentMediaTime() - fadeInBegan < kFadeDuration && isOnHomeScreen(self)) {
+			CALayer *layer = self.labelView.layer;
+			animateOpacity(layer, 0.0f, layer.opacity, fadeInBegan, NO);
+		}
+	}
 	if (fadingOut) return;
 	BOOL hide = shouldHide(self);
 	if (hide != isHidden(self) || (hide && self.labelView.alpha > 0.01)) applyAlpha(self);
@@ -177,8 +223,8 @@ static void showLabels(void) {
 %hook SBCoverSheetIconFlyInAnimator
 - (void)_prepareAnimation {
 	if (enabled) {
-		generation++;
-		fadingOut = NO;
+		timerGeneration++;
+		stopFadeOut();
 		labelsVisible = YES;
 		for (SBIconView *view in homeScreenIcons()) applyAlpha(view);
 	}
@@ -187,7 +233,7 @@ static void showLabels(void) {
 
 - (void)_cleanupAnimation {
 	%orig;
-	if (enabled) {
+	if (enabled && !fadingOut) {
 		labelsVisible = YES;
 		scheduleFadeOut();
 	}
